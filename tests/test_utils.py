@@ -180,3 +180,79 @@ def test_rsync_version_checking():
         utils.check_rsync_version(incompatible_version_string)
     compatible_version_string = "rsync  version 3.2.7  protocol version 31"
     assert utils.check_rsync_version(compatible_version_string) is None
+
+
+def _result_experiment(*analyses):
+    """Return an experiment with results of `(pk, version, status, value)` analyses."""
+    from isabl_cli.api import isablfy
+
+    return isablfy(
+        {
+            "results": [
+                {
+                    "pk": pk,
+                    "status": status,
+                    "application": {"pk": 1, "name": "APP", "version": version},
+                    "targets": [],
+                    "references": [],
+                    "analyses": [],
+                    "results": {"key": value},
+                }
+                for pk, version, status, value in analyses
+            ]
+        }
+    )
+
+
+def test_get_results_skips_rejected():
+    experiment = _result_experiment(
+        (1, "1.0", "SUCCEEDED", "old"), (2, "2.0", "REJECTED", "retired")
+    )
+
+    # by name, a retired analysis neither blocks nor counts as a second match
+    assert utils.get_result(
+        experiment, result_key="key", application_name="APP"
+    ) == ("old", 1)
+
+    # latest, the newest analysis that isn't rejected is used
+    assert utils.get_result(
+        experiment,
+        result_key="key",
+        application_name="APP",
+        application_version="latest",
+    ) == ("old", 1)
+
+    # by version, only rejected analyses means no result
+    with pytest.raises(AssertionError, match="No results found"):
+        utils.get_result(
+            experiment,
+            result_key="key",
+            application_name="APP",
+            application_version="2.0",
+        )
+
+    # rejected analyses are returned when asked for, or when any status is accepted
+    assert utils.get_results(
+        experiment,
+        result_key="key",
+        application_name="APP",
+        status="REJECTED/SUCCEEDED",
+    ) == [("old", 1), ("retired", 2)]
+    any_status = utils.get_results(
+        experiment, result_key="key", application_name="APP", status=None
+    )
+    assert len(any_status) == 2
+
+
+def test_get_results_newest_failed_still_blocks():
+    experiment = _result_experiment(
+        (1, "1.0", "SUCCEEDED", "old"), (2, "2.0", "FAILED", "broken")
+    )
+
+    with pytest.raises(AssertionError, match="Expected status 'SUCCEEDED'"):
+        utils.get_result(
+            experiment,
+            result_key="key",
+            application_name="APP",
+            application_version="latest",
+        )

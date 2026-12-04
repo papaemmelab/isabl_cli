@@ -74,6 +74,8 @@ def get_results(
         references (dict): reference experiments dicts that must match.
         analyses (dict): analyses dicts that must match.
         status (str): expected analysis status. For multiple, string with `/`.
+            REJECTED analyses are ignored unless REJECTED is one of them, or
+            status is empty (any status).
 
     Returns:
         list: of tuples (result_value, analysis primary key).
@@ -81,10 +83,14 @@ def get_results(
     targets = {i.pk for i in targets or []}
     references = {i.pk for i in references or []}
     analyses = {i.pk for i in analyses or []}
+    skip_rejected = bool(status) and "REJECTED" not in status.split("/")
 
     # Filter candidates by app pk or name and/ version, and assembly, if provided.
     experiment_results = []
     for i in experiment.results:
+        # rejected analyses were retired on purpose, they are neither used nor block
+        if skip_rejected and i.get("status") == "REJECTED":
+            continue
         if (
             application_assembly
             and "assembly" in i.application
