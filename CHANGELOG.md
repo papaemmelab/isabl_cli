@@ -5,6 +5,17 @@ All notable changes to isabl_cli are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- `get_results` and `get_result`, and so `dependencies_results` lookups, ignore
+  REJECTED analyses unless `status` includes REJECTED (or is empty). A rejected
+  upstream analysis no longer fails the status check, counts as a second match
+  ("Multiple results returned") or wins as `latest`; the newest analysis that isn't
+  rejected is used instead. A newest FAILED analysis still fails the lookup. The
+  status checked is the one cached in `experiment.results`.
+
 ## [2.2.0] - 2026-11-30
 
 ### Removed
