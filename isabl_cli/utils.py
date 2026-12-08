@@ -1,5 +1,7 @@
 """Isabl CLI utils."""
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import update_wrapper
 from getpass import getuser
 from os import stat
@@ -17,6 +19,9 @@ import click
 
 from packaging import version
 from isabl_cli.settings import system_settings
+
+# lists that get_results adds the analyses it returns to, see `recording_lookups`
+_LOOKUP_RECORDERS = ContextVar("isabl_lookup_recorders", default=())
 
 
 def makedirs(path, exist_ok=True, mode=0o770):
@@ -154,6 +159,24 @@ def get_results(
             f"Expected status '{status}' for result '{result_key}' did not match: "
             f"{i.pk}({i.application.name} {i.application.version}) is {i.status}"
         )
+
+    for lookups in _LOOKUP_RECORDERS.get():
+        lookups.extend(
+            {
+                "experiment": experiment.get("system_id"),
+                "result": result_key,
+                "value": result,
+                "analysis": i.pk,
+                "status": i.get("status"),
+                "application": {
+                    "pk": i.application.get("pk"),
+                    "name": i.application.get("name"),
+                    "version": i.application.get("version"),
+                },
+            }
+            for i, (result, _) in zip(candidates, results)
+        )
+
     return results
 
 
@@ -180,6 +203,49 @@ def get_result(*args, **kwargs):
         assert len(results) == 1, f"Multiple results returned {results}"
     result, key = results[0]
     return result, key
+
+
+@contextmanager
+def recording_lookups():
+    """
+    Collect the analyses whose results `get_results` returns inside the block.
+
+    `get_result`, and the `get_result` and `get_results` methods of applications,
+    use `get_results`, so their lookups are collected too. Blocks can be nested.
+
+    Yields:
+        list: of dicts with the experiment, result key, value, and the analysis
+            pk, status and application that produced it.
+    """
+    lookups = []
+    token = _LOOKUP_RECORDERS.set(_LOOKUP_RECORDERS.get() + (lookups,))
+
+    try:
+        yield lookups
+    finally:
+        _LOOKUP_RECORDERS.reset(token)
+
+
+def jsonable(value):
+    """
+    Return `value` as something json can write.
+
+    Dicts get string keys, tuples and sets become lists (sets sorted), classes and
+    functions their dotted path, and anything else json can't write its string.
+    """
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    if isinstance(value, dict):
+        return {str(k): jsonable(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple, set, frozenset)):
+        items = [jsonable(i) for i in value]
+        return sorted(items, key=repr) if isinstance(value, (set, frozenset)) else items
+    if isinstance(value, type) or callable(value):
+        name = getattr(value, "__qualname__", getattr(value, "__name__", None))
+        module = getattr(value, "__module__", None)
+        if name and module:
+            return f"{module}.{name}"
+    return str(value)
 
 
 def traverse_dict(dictionary, keys, serialize=False):

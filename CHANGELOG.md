@@ -7,6 +7,22 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Added
+
+- Each analysis records what it ran with in `head_job.json`, next to `head_job.sh`,
+  written whenever the head job script is (also when staging without `--commit`):
+  the application and its class, the distribution and version that provide it, the
+  isabl_cli version, the client and user, the resolved settings, the inputs, the
+  analyses it depends on, and every analysis whose result was looked up to get the
+  inputs (`lookups`), including lookups that aren't linked to the analysis.
+  Project and individual merges record the analyses they merge. Applications can
+  add to the record by overriding `get_settings_record`.
+- A `command_settings` result ("Analysis Settings") points to `head_job.json`.
+  Registered applications show it as a difference in `isabl list-apps` until they
+  are registered again.
+- `isabl_cli.utils.recording_lookups`, which collects the analyses `get_results`
+  returns inside a block, and `isabl_cli.utils.jsonable`.
+
 ### Fixed
 
 - An existing individual level analysis that was run again got the

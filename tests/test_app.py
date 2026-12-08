@@ -1,11 +1,13 @@
 from os.path import isfile
 from os.path import join
+import json
 import uuid
 
 from cached_property import cached_property
 from click.testing import CliRunner
 import pytest
 
+from isabl_cli import __version__
 from isabl_cli import AbstractApplication
 from isabl_cli import api
 from isabl_cli import exceptions
@@ -13,6 +15,15 @@ from isabl_cli import factories
 from isabl_cli import options
 from isabl_cli.settings import _DEFAULTS
 from isabl_cli.settings import get_application_settings
+
+
+def read_settings_record(analysis):
+    """Return the head_job.json written for an analysis."""
+    path = join(analysis["storage_url"], "head_job.json")
+    assert analysis["results"]["command_settings"] == path
+
+    with open(path) as f:
+        return json.load(f)
 
 
 class NonSequencingApplication(AbstractApplication):
@@ -480,6 +491,24 @@ def test_individual_level_analysis_inputs_are_looked_up_once(tmpdir):
 
     assert "analysis_result_key" in ran_analyses[1][0]["results"].keys()
     assert "analysis_result_key" in ran_analyses[2][0]["results"].keys()
+
+    # each analysis records what it ran with
+    record = read_settings_record(ran_analyses[1][0])
+    assert record["analysis"] == ran_analyses[1][0].pk
+    assert record["application"] == {
+        "pk": application.primary_key,
+        "name": MockApplication.NAME,
+        "version": MockApplication.VERSION,
+        "assembly": MockApplication.ASSEMBLY,
+        "class": MockApplication.get_application_class_path(),
+    }
+    assert record["isabl_cli"] == __version__
+    assert set(record["package"]) == {"name", "version"}
+    assert record["settings"]["foo"] == "bar"
+    assert record["settings"]["restart"] is False
+    assert record["inputs"] == {"bar": "foo"}
+    assert record["analyses"] == []
+    assert record["lookups"] == []
     assert f'analysis: {ran_analyses[1][0]["pk"]}' in application.get_job_name(
         ran_analyses[1][0]
     )
@@ -565,6 +594,7 @@ def test_individual_level_analysis_inputs_are_looked_up_once(tmpdir):
     assert "INVALID 1" in result.output
     assert isfile(merged)
     assert "project_result_file" in analysis["results"]
+    assert len(read_settings_record(analysis)["inputs"]["merged_analyses"]) == 2
 
     with open(merged) as f:
         assert f.read().strip() == "2"
@@ -598,6 +628,9 @@ def test_individual_level_analysis_inputs_are_looked_up_once(tmpdir):
 
     with open(join(ran_analyses[0][0].storage_url, "head_job.log")) as f:
         assert "successfully restarted" in f.read()
+
+    # the record is written again when the analysis is run again
+    assert read_settings_record(ran_analyses[0][0])["settings"]["restart"] is True
 
     MockApplication.cli_allow_force = False
     MockApplication.cli_allow_restart = False
@@ -1171,12 +1204,24 @@ def test_get_dependencies():
     assert status == "SUCCEEDED"
     assert analysis.analyses[0] == preprocess_analysis_v2.pk
 
+    # the record says which analysis the lookup chose
+    record = read_settings_record(analysis)
+    assert record["inputs"] == {"dependency_key": 2}
+    assert record["analyses"] == [preprocess_analysis_v2.pk]
+    assert [(i["analysis"], i["application"]["version"]) for i in record["lookups"]] == [
+        (preprocess_analysis_v2.pk, "v2")
+    ]
+
     # E) New analysis doesn't link the previous analyses to it's run
     application = AppThatDependsOnAnyLatestVersionNoLinked()
     ran_analyses, _, __ = application.run(tuples, commit=True)
     analysis, status = ran_analyses[0]
     assert status == "SUCCEEDED"
     assert not analysis.analyses
+
+    # an analysis that isn't linked is still recorded as looked up
+    lookups = read_settings_record(analysis)["lookups"]
+    assert [i["analysis"] for i in lookups] == [preprocess_analysis_v2.pk]
 
     # III) Run VERSION v3, with IN_PROGRESS status
     # --------------------------------------------
