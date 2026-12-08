@@ -1206,10 +1206,11 @@ class AbstractApplication:  # pylint: disable=too-many-public-methods
                     continue
 
                 try:
-                    inputs = i.pop(
-                        "application_inputs",
-                        self._get_dependencies(i.targets, i.references),
-                    )
+                    # look dependencies up only if get_or_create_analyses didn't
+                    if "application_inputs" in i:
+                        inputs = i.pop("application_inputs")
+                    else:
+                        inputs = self._get_dependencies(i.targets, i.references)[1]
 
                     command = self.get_command(i, inputs, self.settings)
                     command_tuples.append((i, command))
@@ -1879,6 +1880,8 @@ class AbstractApplication:  # pylint: disable=too-many-public-methods
                             analyses=current_tuple[2],
                         )
                         break
+
+                existing[individual.pk]["application_inputs"] = current_tuple[3]
 
         return list(existing.values()), [i for i in tuples if i[-1].pk not in existing]
 
