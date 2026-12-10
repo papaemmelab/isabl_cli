@@ -114,7 +114,10 @@ def test_requests_send_cli_version(monkeypatch):
     sent = _spy_requests(monkeypatch, "get")
     api.get_token_headers.cache_clear()  # force the /rest-auth/user/ check too
     assert api.api_request("get", url="auth").ok
-    assert api.api_request("get", url="/", authenticate=False).ok
+    # an endpoint open to anonymous users that has JSON: api_request adds
+    # ?format=json, and the API root (the docs page) answers that with 404
+    unauthenticated = "rest-auth/registration/settings"
+    assert api.api_request("get", url=unauthenticated, authenticate=False).ok
 
     assert len(sent) == 3  # token check, authenticated get, unauthenticated get
     for headers in sent:
