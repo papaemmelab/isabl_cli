@@ -457,6 +457,8 @@ def test_individual_level_analysis_inputs_are_looked_up_once(tmpdir):
         assert application.command_inputs == [{"dependency": "value"}]
         assert application.lookups == 1
 
+
+def test_engine(tmpdir):
     _DEFAULTS["DEFAULT_LINUX_GROUP"] = "not_a_group"
 
     individual = factories.IndividualFactory(species="HUMAN")
