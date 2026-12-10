@@ -5,10 +5,14 @@
 from collections import defaultdict
 from contextlib import redirect_stderr
 from contextlib import redirect_stdout
+from datetime import datetime
+from datetime import timezone
+from functools import lru_cache
 from os.path import isdir
 from os.path import isfile
 from os.path import join
 import abc
+import json
 import os
 import sys
 import traceback
@@ -25,6 +29,7 @@ from isabl_cli import utils
 from isabl_cli import options
 from isabl_cli.batch_systems import submit_local
 from isabl_cli.discovery import cli_command_name
+from isabl_cli.discovery import importlib_metadata
 from isabl_cli.settings import get_application_settings
 from isabl_cli.settings import import_from_string
 from isabl_cli.settings import system_settings
@@ -135,6 +140,7 @@ class AbstractApplication:  # pylint: disable=too-many-public-methods
     _command_script_key = "command_script"
     _command_log_key = "command_log"
     _command_err_key = "command_err"
+    _command_settings_key = "command_settings"
     _base_results = {
         _command_script_key: {
             "frontend_type": "ansi",
@@ -150,6 +156,11 @@ class AbstractApplication:  # pylint: disable=too-many-public-methods
             "frontend_type": "ansi",
             "description": "Analysis standard error.",
             "verbose_name": "Standard Error",
+        },
+        _command_settings_key: {
+            "frontend_type": "text-file",
+            "description": "Settings, inputs and versions the analysis ran with.",
+            "verbose_name": "Analysis Settings",
         },
     }
 
@@ -396,6 +407,10 @@ class AbstractApplication:  # pylint: disable=too-many-public-methods
             # raise error if can't write in directory
             with open(self.get_command_script_path(analysis), "w") as f:
                 f.write(self._get_cli_merge_command(instance))
+
+            self.write_settings_record(
+                analysis, {"merged_analyses": [i.pk for i in analyses]}
+            )
         except PermissionError as error:  # pragma: no cover
             api.patch_analysis_status(analysis, "FAILED")
             raise error
@@ -1215,6 +1230,7 @@ class AbstractApplication:  # pylint: disable=too-many-public-methods
                     command = self.get_command(i, inputs, self.settings)
                     command_tuples.append((i, command))
                     self.write_command_script(i, command)
+                    self.write_settings_record(i, inputs)
                 except self.skip_exceptions as error:  # pragma: no cover
                     skipped_tuples.append((i, error))
 
@@ -1300,6 +1316,62 @@ class AbstractApplication:  # pylint: disable=too-many-public-methods
         """Get path to analysis err file."""
         return join(analysis["storage_url"], "head_job.err")
 
+    def get_command_settings_path(self, analysis):
+        """Get path to the record of what the analysis ran with."""
+        return join(analysis["storage_url"], "head_job.json")
+
+    def get_settings_record(self, analysis, inputs):
+        """
+        Return what `analysis` is run with, written to `head_job.json`.
+
+        Override it to add to the record, e.g. the commit of the application's
+        package. Values that json can't write are stored as strings.
+
+        Arguments:
+            analysis (dict): an analysis instance.
+            inputs (dict): the inputs passed to `get_command`.
+
+        Returns:
+            dict: the application, its package and isabl_cli versions, the client and
+                user, the resolved settings, the inputs, the analyses the analysis
+                depends on, and the analyses whose results were looked up to get
+                the inputs (`lookups`).
+        """
+        from isabl_cli import __version__  # pylint: disable=import-outside-toplevel
+
+        return {
+            "analysis": analysis["pk"],
+            "application": {
+                "pk": self.primary_key,
+                "name": self.NAME,
+                "version": self.VERSION,
+                "assembly": self.ASSEMBLY,
+                "class": self.get_application_class_path(),
+            },
+            "package": get_package_version(type(self)),
+            "isabl_cli": __version__,
+            "client": self.client_id,
+            "user": system_settings.api_username,
+            "written": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "settings": self.settings,
+            "inputs": inputs,
+            "analyses": [_pk(i) for i in analysis.get("analyses") or []],
+            "lookups": self._dependency_lookups.get(
+                self._get_tuple_key(
+                    analysis.get("targets"), analysis.get("references")
+                ),
+                [],
+            ),
+        }
+
+    def write_settings_record(self, analysis, inputs):
+        """Write `get_settings_record` to `head_job.json` in the analysis directory."""
+        record = utils.jsonable(self.get_settings_record(analysis, inputs))
+
+        with open(self.get_command_settings_path(analysis), "w") as f:
+            json.dump(record, f, indent=2, sort_keys=True)
+            f.write("\n")
+
     def write_command_script(self, analysis, command):
         """
         Write analysis command to bash script and get path to it.
@@ -1343,12 +1415,29 @@ class AbstractApplication:  # pylint: disable=too-many-public-methods
 
         return status
 
+    @cached_property
+    def _dependency_lookups(self):
+        """Lookups made by `_get_dependencies`, by targets and references."""
+        return {}
+
+    @staticmethod
+    def _get_tuple_key(targets, references):
+        return (
+            tuple(sorted({_pk(i) for i in targets or []})),
+            tuple(sorted({_pk(i) for i in references or []})),
+        )
+
     def _get_dependencies(self, targets, references):
         missing = []
-        if self.dependencies_results:
-            analyses, inputs = self._get_dependencies_results(targets, references)
-        else:
-            analyses, inputs = self.get_dependencies(targets, references, self.settings)
+        with utils.recording_lookups() as lookups:
+            if self.dependencies_results:
+                analyses, inputs = self._get_dependencies_results(targets, references)
+            else:
+                analyses, inputs = self.get_dependencies(
+                    targets, references, self.settings
+                )
+
+        self._dependency_lookups[self._get_tuple_key(targets, references)] = lookups
 
         for i, j in self.application_inputs.items():  # pragma: no cover
             if i not in inputs:
@@ -1438,6 +1527,7 @@ class AbstractApplication:  # pylint: disable=too-many-public-methods
             self._command_log_key: self.get_command_log_path(analysis),
             self._command_err_key: self.get_command_err_path(analysis),
             self._command_script_key: self.get_command_script_path(analysis),
+            self._command_settings_key: self.get_command_settings_path(analysis),
         }
 
         if created:
@@ -2197,3 +2287,30 @@ def _import_class(path):
 def _package(cls):
     """Return the top level package of a class, e.g. isabl_apps."""
     return cls.__module__.split(".")[0]
+
+
+def _pk(instance):
+    """Return the primary key of an instance, or the value if it is one already."""
+    return instance["pk"] if isinstance(instance, dict) else instance
+
+
+@lru_cache(maxsize=None)
+def get_package_version(cls):
+    """
+    Return the installed distribution and version that provide a class.
+
+    Falls back to the top level package and its `__version__` when no installed
+    distribution provides it (e.g. the package is only on the PYTHONPATH).
+    """
+    package = _package(cls)
+    name, version = package, getattr(sys.modules.get(package), "__version__", None)
+
+    try:
+        distributions = importlib_metadata.packages_distributions().get(package)
+        if distributions:
+            name = distributions[0]
+            version = importlib_metadata.version(name)
+    except (AttributeError, importlib_metadata.PackageNotFoundError):  # pragma: no cover
+        pass  # python < 3.10 has no packages_distributions
+
+    return {"name": name, "version": version}

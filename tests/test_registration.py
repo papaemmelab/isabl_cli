@@ -139,7 +139,8 @@ def test_statuses_changed():
     assert status == "changed"
     assert details == [
         f"application class is {Step.get_application_class_path()}",
-        "results not in the database: command_err, command_log, command_script",
+        "results not in the database: "
+        "command_err, command_log, command_script, command_settings",
         "results only in the database: old",
         "results that differ: vcf",
         "description differs",
@@ -249,6 +250,7 @@ def test_register_and_running_doesnt_change_it():
         "command_err",
         "command_log",
         "command_script",
+        "command_settings",
     }
     assert application.settings == {}  # register never writes settings
 
