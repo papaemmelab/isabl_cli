@@ -215,6 +215,23 @@ class UniquePerIndividualProtectResultsFalse(UniquePerIndividualApplication):
     application_protect_results = False
 
 
+class UniquePerIndividualWithInputs(UniquePerIndividualProtectResultsFalse):
+    NAME = "UNIQUE_PER_INDIVIDUAL_WITH_INPUTS"
+
+    def __init__(self):
+        super().__init__()
+        self.lookups = 0
+        self.command_inputs = []
+
+    def get_dependencies(self, targets, references, settings):
+        self.lookups += 1
+        return [], {"dependency": "value"}
+
+    def get_command(self, analysis, inputs, settings):
+        self.command_inputs.append(inputs)
+        return super().get_command(analysis, inputs, settings)
+
+
 def submit_merge(instance, application, command):
     assert "merge-individual-analyses" in command
     assert isinstance(application, MockApplication)
@@ -414,6 +431,31 @@ def test_unique_analysis_per_individual_app(tmpdir):
         command, ["-fi", "system_id", experiments[0].system_id], catch_exceptions=False
     )
     assert experiments[0].system_id in result.output
+
+
+def test_individual_level_analysis_inputs_are_looked_up_once(tmpdir):
+    individual = factories.IndividualFactory(species="HUMAN")
+    sample = factories.SampleFactory(individual=individual)
+    project = api.create_instance("projects", **factories.ProjectFactory())
+    experiments = [
+        api.create_instance(
+            "experiments",
+            **factories.ExperimentFactory(
+                identifier=str(i), sample=sample, projects=[project]
+            ),
+        )
+        for i in range(2)
+    ]
+
+    # the first run creates the analysis, the second finds it and runs it again
+    # because its results are not protected
+    for _ in range(2):
+        application = UniquePerIndividualWithInputs()
+        ran_analyses, _, __ = application.run([(experiments, [])], commit=True)
+
+        assert len(ran_analyses) == 1
+        assert application.command_inputs == [{"dependency": "value"}]
+        assert application.lookups == 1
 
 
 def test_engine(tmpdir):

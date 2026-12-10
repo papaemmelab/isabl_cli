@@ -5,6 +5,17 @@ All notable changes to isabl_cli are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- An existing individual level analysis that was run again got the
+  `(analyses, inputs)` tuple of `_get_dependencies` as its inputs instead of the
+  inputs. Existing individual level analyses now keep the inputs found for them, as
+  other analyses do.
+- `run_analyses` no longer looks up an analysis's dependencies a second time when
+  they were already looked up to get or create it.
+
 ## [2.2.1] - 2026-12-04
 
 ### Changed
