@@ -8,12 +8,16 @@ from contextlib import redirect_stdout
 from datetime import datetime
 from datetime import timezone
 from functools import lru_cache
+from os.path import abspath
+from os.path import dirname
 from os.path import isdir
 from os.path import isfile
 from os.path import join
 import abc
+import inspect
 import json
 import os
+import subprocess
 import sys
 import traceback
 
@@ -2297,10 +2301,11 @@ def _pk(instance):
 @lru_cache(maxsize=None)
 def get_package_version(cls):
     """
-    Return the installed distribution and version that provide a class.
+    Return the installed distribution, version and commit that provide a class.
 
     Falls back to the top level package and its `__version__` when no installed
-    distribution provides it (e.g. the package is only on the PYTHONPATH).
+    distribution provides it (e.g. the package is only on the PYTHONPATH). See
+    `get_package_commit` for the commit.
     """
     package = _package(cls)
     name, version = package, getattr(sys.modules.get(package), "__version__", None)
@@ -2313,4 +2318,59 @@ def get_package_version(cls):
     except (AttributeError, importlib_metadata.PackageNotFoundError):  # pragma: no cover
         pass  # python < 3.10 has no packages_distributions
 
-    return {"name": name, "version": version}
+    return {"name": name, "version": version, **get_package_commit(cls, name)}
+
+
+def get_package_commit(cls, distribution=None):
+    """
+    Return the git commit of the code that defines a class, and if it had changes.
+
+    The code is read from a git checkout when the class's module is in one, as for
+    editable installs and packages on the PYTHONPATH, and otherwise from the
+    `direct_url.json` that pip writes when it installs from git (PEP 610). Both are
+    None when neither says, e.g. for a wheel from PyPI. `uncommitted_changes` is True
+    when the checkout's tracked files differ from the commit, anywhere in the
+    checkout.
+    """
+    try:
+        folder = dirname(abspath(inspect.getfile(cls)))
+    except TypeError:  # pragma: no cover
+        folder = None
+
+    commit, changed = _git_commit(folder) if folder else (None, None)
+    if commit:
+        return {"commit": commit, "uncommitted_changes": changed}
+
+    try:
+        direct_url = importlib_metadata.distribution(distribution).read_text(
+            "direct_url.json"
+        )
+        commit = json.loads(direct_url or "{}").get("vcs_info", {}).get("commit_id")
+    except (ValueError, TypeError, importlib_metadata.PackageNotFoundError):
+        commit = None
+
+    return {"commit": commit, "uncommitted_changes": False if commit else None}
+
+
+@lru_cache(maxsize=None)
+def _git_commit(folder):
+    """Return the commit of the git checkout a folder is in, and if it has changes."""
+
+    def git(*args):
+        # the checkout is often owned by another account than the one running the
+        # app, git then refuses to answer unless the folder is a safe.directory
+        return subprocess.run(
+            ["git", "-c", "safe.directory=*", "-C", folder, *args],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=True,
+        ).stdout.strip()
+
+    try:
+        commit = git("rev-parse", "HEAD")
+        changed = bool(git("status", "--porcelain", "--untracked-files=no"))
+    except (OSError, subprocess.SubprocessError):
+        return None, None  # not a git checkout, or no git
+
+    return commit, changed
