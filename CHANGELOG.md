@@ -5,6 +5,19 @@ All notable changes to isabl_cli are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `head_job.json` records the git commit of the code that defines the application,
+  in `package.commit`, and whether its checkout had uncommitted changes to tracked
+  files, in `package.uncommitted_changes`. The commit comes from the git checkout the
+  application's module is in, as for editable installs and packages on the
+  PYTHONPATH, or else from the `direct_url.json` pip writes when it installs from git.
+  Both are null when neither says, e.g. for a wheel from PyPI. git runs with
+  `safe.directory=*`, so a checkout owned by another account than the one running
+  the application still answers. `isabl_cli.app.get_package_commit` returns them.
+
 ## [2.3.0] - 2026-12-10
 
 ### Added
@@ -276,6 +289,7 @@ This is the first tagged release, covering the work since May 2018. It provides:
 - Data import into Isabl.
 - Test factories for Isabl models.
 
+[Unreleased]: https://github.com/papaemmelab/isabl_cli/compare/v2.3.0...HEAD
 [2.3.0]: https://github.com/papaemmelab/isabl_cli/compare/v2.2.1...v2.3.0
 [2.2.1]: https://github.com/papaemmelab/isabl_cli/compare/v2.2.0...v2.2.1
 [2.2.0]: https://github.com/papaemmelab/isabl_cli/compare/v2.1.1...v2.2.0

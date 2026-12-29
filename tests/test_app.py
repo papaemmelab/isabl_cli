@@ -1,6 +1,9 @@
 from os.path import isfile
 from os.path import join
+import importlib
 import json
+import subprocess
+import sys
 import uuid
 
 from cached_property import cached_property
@@ -10,6 +13,7 @@ import pytest
 from isabl_cli import __version__
 from isabl_cli import AbstractApplication
 from isabl_cli import api
+from isabl_cli import app as app_module
 from isabl_cli import exceptions
 from isabl_cli import factories
 from isabl_cli import options
@@ -505,7 +509,7 @@ def test_engine(tmpdir):
         "class": MockApplication.get_application_class_path(),
     }
     assert record["isabl_cli"] == __version__
-    assert set(record["package"]) == {"name", "version"}
+    assert set(record["package"]) == {"name", "version", "commit", "uncommitted_changes"}
     assert record["settings"]["foo"] == "bar"
     assert record["settings"]["restart"] is False
     assert record["inputs"] == {"bar": "foo"}
@@ -1346,3 +1350,98 @@ def test_commit_description(tmpdir, capsys):
     )
     captured = capsys.readouterr()
     assert "RAN 1 | SKIPPED 2 | INVALID 0" in captured.out
+
+
+def _git(folder, *args):
+    command = ["git", "-C", str(folder), "-c", "user.name=t", "-c", "user.email=t@t"]
+    return subprocess.run(
+        [*command, *args], capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+
+@pytest.fixture
+def package_in_checkout(tmp_path, monkeypatch):
+    """A package in its own git checkout, and the class it defines."""
+    (tmp_path / "toy_package").mkdir()
+    (tmp_path / "toy_package" / "__init__.py").write_text("class Toy:\n    pass\n")
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-q", "-m", "toy")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    app_module._git_commit.cache_clear()
+    yield tmp_path, importlib.import_module("toy_package").Toy
+    sys.modules.pop("toy_package", None)
+    app_module._git_commit.cache_clear()
+
+
+def test_package_commit_of_a_checkout(package_in_checkout):
+    folder, toy = package_in_checkout
+    commit = _git(folder, "rev-parse", "HEAD")
+    assert app_module.get_package_commit(toy) == {
+        "commit": commit,
+        "uncommitted_changes": False,
+    }
+
+    (folder / "toy_package" / "__init__.py").write_text("class Toy:\n    x = 1\n")
+    app_module._git_commit.cache_clear()
+    assert app_module.get_package_commit(toy) == {
+        "commit": commit,
+        "uncommitted_changes": True,
+    }
+
+    # untracked files are not changes to the code that ran
+    _git(folder, "checkout", "-q", "--", ".")
+    (folder / "notes.txt").write_text("")
+    app_module._git_commit.cache_clear()
+    assert app_module.get_package_commit(toy)["uncommitted_changes"] is False
+
+
+class _Distribution:
+    def __init__(self, direct_url):
+        self.direct_url = direct_url
+
+    def read_text(self, name):
+        assert name == "direct_url.json"
+        return self.direct_url
+
+
+@pytest.mark.parametrize(
+    "direct_url, commit",
+    [
+        ('{"url": "https://github.com/a/b", "vcs_info": {"vcs": "git", "commit_id": "abc"}}', "abc"),
+        ('{"url": "file:///wheels/b.whl", "archive_info": {}}', None),
+        (None, None),  # a wheel from PyPI has no direct_url.json
+        ("not json", None),
+    ],
+)
+def test_package_commit_of_a_git_install(tmp_path, monkeypatch, direct_url, commit):
+    """Outside a checkout, the commit pip installed from git."""
+    (tmp_path / "installed_package.py").write_text("class Toy:\n    pass\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.setattr(
+        app_module.importlib_metadata, "distribution", lambda name: _Distribution(direct_url)
+    )
+    app_module._git_commit.cache_clear()
+    toy = importlib.import_module("installed_package").Toy
+    try:
+        assert app_module.get_package_commit(toy, "installed-package") == {
+            "commit": commit,
+            "uncommitted_changes": False if commit else None,
+        }
+    finally:
+        sys.modules.pop("installed_package", None)
+        app_module._git_commit.cache_clear()
+
+
+def test_package_commit_without_a_distribution(tmp_path, monkeypatch):
+    (tmp_path / "loose_package.py").write_text("class Toy:\n    pass\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    app_module._git_commit.cache_clear()
+    toy = importlib.import_module("loose_package").Toy
+    try:
+        assert app_module.get_package_commit(toy, "no-such-distribution") == {
+            "commit": None,
+            "uncommitted_changes": None,
+        }
+    finally:
+        sys.modules.pop("loose_package", None)
