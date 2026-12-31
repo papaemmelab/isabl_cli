@@ -5,6 +5,16 @@ All notable changes to isabl_cli are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Creating an analysis of many experiments, or changing the experiments of an
+  individual level analysis, failed with a `400 Client Error` or an `SSLEOFError`
+  when the request was larger than the API accepts (2.5 MB by default). The
+  experiments are now sent without their `results`, which are most of the request
+  and are ignored by the API.
+
 ## [2.3.0] - 2026-12-10
 
 ### Added

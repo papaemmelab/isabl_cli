@@ -1868,8 +1868,8 @@ class AbstractApplication:  # pylint: disable=too-many-public-methods
                         api.create_instance(
                             endpoint="analyses",
                             application=self.application,
-                            targets=targets,
-                            references=references,
+                            targets=_without_results(targets),
+                            references=_without_results(references),
                             analyses=analyses,
                             individual_level_analysis=individual,
                         )
@@ -1965,8 +1965,8 @@ class AbstractApplication:  # pylint: disable=too-many-public-methods
                         existing[individual.pk] = api.patch_instance(
                             "analyses",
                             i.pk,
-                            targets=current_tuple[0],
-                            references=current_tuple[1],
+                            targets=_without_results(current_tuple[0]),
+                            references=_without_results(current_tuple[1]),
                             analyses=current_tuple[2],
                         )
                         break
@@ -2292,6 +2292,18 @@ def _package(cls):
 def _pk(instance):
     """Return the primary key of an instance, or the value if it is one already."""
     return instance["pk"] if isinstance(instance, dict) else instance
+
+
+def _without_results(experiments):
+    """
+    Return copies of experiments without `results`, to link them to an analysis.
+
+    `results` has every analysis of an experiment. The API ignores it when it is sent,
+    but with many experiments it makes the request larger than the API accepts.
+    """
+    return [
+        {key: value for key, value in i.items() if key != "results"} for i in experiments
+    ]
 
 
 @lru_cache(maxsize=None)
