@@ -1333,11 +1333,20 @@ class AbstractApplication:  # pylint: disable=too-many-public-methods
 
         Returns:
             dict: the application, its package and isabl_cli versions, the client and
-                user, the resolved settings, the inputs, the analyses the analysis
-                depends on, and the analyses whose results were looked up to get
-                the inputs (`lookups`).
+                user, the resolved settings (without the options that hold API
+                records), the inputs, the analyses the analysis depends on, and the
+                analyses whose results were looked up to get the inputs (`lookups`).
         """
         from isabl_cli import __version__  # pylint: disable=import-outside-toplevel
+
+        # options looked up in the API hold the records of every experiment of the run,
+        # the experiments of this analysis are its targets and references
+        settings = dict(self.settings)
+        settings["run_args"] = {
+            key: value
+            for key, value in (settings.get("run_args") or {}).items()
+            if not _has_records(value)
+        }
 
         return {
             "analysis": analysis["pk"],
@@ -1353,7 +1362,7 @@ class AbstractApplication:  # pylint: disable=too-many-public-methods
             "client": self.client_id,
             "user": system_settings.api_username,
             "written": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            "settings": self.settings,
+            "settings": settings,
             "inputs": inputs,
             "analyses": [_pk(i) for i in analysis.get("analyses") or []],
             "lookups": self._dependency_lookups.get(
@@ -2292,6 +2301,13 @@ def _package(cls):
 def _pk(instance):
     """Return the primary key of an instance, or the value if it is one already."""
     return instance["pk"] if isinstance(instance, dict) else instance
+
+
+def _has_records(value):
+    """Check if `value` is an API record or has any, however nested."""
+    if isinstance(value, dict):
+        return "pk" in value or any(map(_has_records, value.values()))
+    return isinstance(value, (list, tuple)) and any(map(_has_records, value))
 
 
 def _without_results(experiments):
