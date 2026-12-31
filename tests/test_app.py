@@ -444,6 +444,57 @@ def test_unique_analysis_per_individual_app(tmpdir):
     assert experiments[0].system_id in result.output
 
 
+def test_experiment_results_are_not_sent(monkeypatch):
+    sample = factories.SampleFactory(
+        individual=factories.IndividualFactory(species="HUMAN")
+    )
+    project = api.create_instance("projects", **factories.ProjectFactory())
+    experiments = [
+        api.create_instance(
+            "experiments",
+            **factories.ExperimentFactory(
+                identifier=str(i), sample=sample, projects=[project]
+            ),
+        )
+        for i in range(3)
+    ]
+
+    # with these results the requests are larger than what django accepts by default
+    results = [{"results": {"output": "a" * 10**6}}]
+    for i in experiments:
+        i["results"] = results
+
+    sent = []
+
+    def record(function):
+        def wrapper(endpoint, *args, **data):
+            if endpoint == "analyses" and "targets" in data:
+                sent.append((function.__name__, data["targets"] + data["references"]))
+            return function(endpoint, *args, **data)
+
+        return wrapper
+
+    monkeypatch.setattr(api, "create_instance", record(api.create_instance))
+    monkeypatch.setattr(api, "patch_instance", record(api.patch_instance))
+
+    # the first call creates the analysis, the second one adds an experiment to it
+    pks = set()
+    for selected in (experiments[:2], experiments):
+        analyses, invalid = UniquePerIndividualApplication().get_or_create_analyses(
+            [(selected, selected)]
+        )
+        assert not invalid
+        assert len(analyses) == 1
+        pks.add(analyses[0].pk)
+        for key in ("targets", "references"):
+            assert {i.pk for i in analyses[0][key]} == {i.pk for i in selected}
+
+    assert len(pks) == 1
+    assert [name for name, _ in sent] == ["create_instance", "patch_instance"]
+    assert not any("results" in i for _, linked in sent for i in linked)
+    assert all(i["results"] == results for i in experiments)  # they aren't changed
+
+
 def test_individual_level_analysis_inputs_are_looked_up_once(tmpdir):
     individual = factories.IndividualFactory(species="HUMAN")
     sample = factories.SampleFactory(individual=individual)
