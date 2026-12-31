@@ -2299,7 +2299,8 @@ def _without_results(experiments):
     Return copies of experiments without `results`, to link them to an analysis.
 
     `results` has every analysis of an experiment. The API ignores it when it is sent,
-    but with many experiments it makes the request larger than the API accepts.
+    but with many experiments it makes the request larger than the API accepts. Only
+    the `pk` will be needed, see Known follow-ups in README.md.
     """
     return [
         {key: value for key, value in i.items() if key != "results"} for i in experiments

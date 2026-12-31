@@ -168,6 +168,10 @@ Then enable discovery in the client settings:
 
 `INSTALLED_APPLICATIONS` keeps working and takes precedence; an application found in both places is added once.
 
+## Known follow-ups
+
+- **Link experiments to analyses by primary key.** To create an analysis, or change the experiments of an individual level analysis, the CLI sends the whole record of each target and reference, without its `results`. The API only needs their `pk`, but it requires the other fields too until papaemmelab/isabl_api#65 is deployed. The records are about 11 KB each, so an analysis of some 100 experiments, given both as targets and as references, can still be larger than the API accepts (2.5 MB by default). Once the servers have that change, send only `{"pk": ...}` in `_without_results` (`isabl_cli/app.py`).
+
 ## CI/CD Setup
 
 The GitHub Actions workflow requires the following secrets to be configured in the repository settings:
