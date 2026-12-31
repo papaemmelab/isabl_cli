@@ -520,6 +520,39 @@ def test_individual_level_analysis_inputs_are_looked_up_once(tmpdir):
         assert application.lookups == 1
 
 
+def test_settings_record_omits_options_with_records():
+    project = api.create_instance("projects", **factories.ProjectFactory())
+    experiments = [
+        api.create_instance(
+            "experiments", **factories.ExperimentFactory(projects=[project])
+        )
+        for _ in range(2)
+    ]
+    run_args = {
+        "individuals_experiments": [(experiments, experiments)],
+        "pair": experiments[0],
+        "purity": 0.5,
+        "chromosomes": ("1", "2"),
+        "nested": {"skip": None},
+    }
+    application = MockApplication()
+    ran_analyses, _, __ = application.run(
+        [([i], []) for i in experiments], commit=False, run_args=run_args
+    )
+
+    assert len(ran_analyses) == 2
+    for analysis, _ in ran_analyses:
+        assert read_settings_record(analysis)["settings"]["run_args"] == {
+            "purity": 0.5,
+            "chromosomes": ["1", "2"],
+            "nested": {"skip": None},
+        }
+
+    # the application still gets the records
+    options = application.settings.run_args
+    assert options.pair.system_id == experiments[0].system_id
+
+
 def test_engine(tmpdir):
     _DEFAULTS["DEFAULT_LINUX_GROUP"] = "not_a_group"
 

@@ -5,6 +5,15 @@ All notable changes to isabl_cli are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Building the commands of many analyses was slow and used a lot of disk with
+  applications whose options are looked up in the API, e.g. `--individuals-filters`:
+  `head_job.json` had the whole records of every experiment of the run, for each
+  analysis. These options are now left out, the others are still recorded.
+
 ## [2.3.1] - 2026-12-30
 
 ### Fixed
